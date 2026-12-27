@@ -246,3 +246,40 @@ func TestCLIJSONLBatchKeepsAllRows(t *testing.T) {
 		t.Fatalf("output differs: got %d bytes, want %d; tail %q", len(got), want.Len(), got[max(0, len(got)-30):])
 	}
 }
+
+func TestCLIStepColumns(t *testing.T) {
+	binary := buildCLI(t)
+	for _, flags := range [][]string{nil, {"--chunk-size", "1"}, {"--dry-run"}, {"--chunk-size", "1", "--dry-run"}} {
+		t.Run(strings.Join(flags, "_"), func(t *testing.T) {
+			tmp := t.TempDir()
+			input := filepath.Join(tmp, "in.csv")
+			if err := os.WriteFile(input, []byte("name,age\nAlice,21\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			output := filepath.Join(tmp, "out.csv")
+			configPath := filepath.Join(tmp, "rules.json")
+			run := func(column string) ([]byte, error) {
+				config := `{"input":{"path":` + jsonString(input) + `,"has_header":true},"output":{"path":` + jsonString(output) + `},"steps":[{"trim":{"column":"name"}},{"validate_range":{"column":` + jsonString(column) + `,"min":0}}]}`
+				if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return exec.Command(binary, append([]string{"--config", configPath}, flags...)...).CombinedOutput()
+			}
+
+			got, err := run("Age")
+			if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 2 {
+				t.Fatalf("err = %v, want exit 2\n%s", err, got)
+			}
+			want := `step 2 (validate_range): column "Age" not found in input (have: name, age)` + "\n"
+			if string(got) != want {
+				t.Errorf("got %q, want %q", got, want)
+			}
+			if _, err := os.Stat(output); !os.IsNotExist(err) {
+				t.Errorf("expected no output file, stat error = %v", err)
+			}
+			if got, err := run("age"); err != nil {
+				t.Fatalf("valid column: %v\n%s", err, got)
+			}
+		})
+	}
+}

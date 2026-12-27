@@ -44,6 +44,7 @@ Placeholders
 - `{col:ColumnName}`: replaced with partition values when `partition_by` is set
 
 Steps
+- The CLI checks each named step column against the inferred input schema, including in `--dry-run` and before the first chunk of each streamed input. Names are case-sensitive. A missing column exits with code 2 and lists the available columns.
 - Examples: (all steps operate on a named column)
   - `impute_constant` `{ column, value }`
   - `impute_mean` `{ column }`
