@@ -657,6 +657,10 @@ func sanitizePartition(s string) string {
     s = strings.ReplaceAll(s, "/", "-")
     s = strings.ReplaceAll(s, "\\", "-")
     s = strings.ReplaceAll(s, " ", "_")
+    // "." and ".." would otherwise name a directory outside the partition
+    if strings.Trim(s, ".") == "" {
+        s = strings.ReplaceAll(s, ".", "-")
+    }
     return s
 }
 

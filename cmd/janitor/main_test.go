@@ -246,3 +246,42 @@ func TestCLIJSONLBatchKeepsAllRows(t *testing.T) {
 		t.Fatalf("output differs: got %d bytes, want %d; tail %q", len(got), want.Len(), got[max(0, len(got)-30):])
 	}
 }
+
+func TestCLIPartitionValuesStayInsideOutputDirectory(t *testing.T) {
+	binary := buildCLI(t)
+	for _, tc := range []struct {
+		name, value, want string
+	}{
+		{name: "parent", value: "..", want: "--"},
+		{name: "current", value: ".", want: "-"},
+		{name: "separators", value: "../..", want: "..-.."},
+		{name: "dotted", value: "v1.2", want: "v1.2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			input := filepath.Join(tmp, "input.csv")
+			if err := os.WriteFile(input, []byte("country,n\n"+tc.value+",1\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(tmp, "out", tc.want), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			configPath := filepath.Join(tmp, "rules.json")
+			config := `{"input":{"path":` + jsonString(input) + `,"type":"csv","has_header":true},"output":{"type":"csv","path":` + jsonString(filepath.Join(tmp, "out", "{col:country}", "data.csv")) + `,"partition_by":["country"]},"steps":[]}`
+			if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if output, err := exec.Command(binary, "--config", configPath, "--chunk-size", "10").CombinedOutput(); err != nil {
+				t.Fatalf("run CLI: %v\n%s", err, output)
+			}
+			if _, err := os.Stat(filepath.Join(tmp, "out", tc.want, "data.csv")); err != nil {
+				t.Error(err)
+			}
+			for _, outside := range []string{filepath.Join(tmp, "data.csv"), filepath.Join(tmp, "out", "data.csv")} {
+				if _, err := os.Stat(outside); err == nil {
+					t.Errorf("wrote %s", outside)
+				}
+			}
+		})
+	}
+}
