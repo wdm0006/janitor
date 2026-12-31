@@ -7,6 +7,7 @@
 - CSV IO: inference, batch reader/writer, streaming reader/writer.
 - JSONL IO: inference, batch reader/writer, streaming reader/writer.
 - Transforms: impute (constant/mean/median/mode), standardize (trim/lower/regex_replace/map_values), validate (in-set/range), outliers (cap).
+- CLI: reject missing step columns in batch, streaming and dry-run modes.
 - CLI: config-driven pipelines, CSV/JSONL input/output, streaming via `--chunk-size`.
 - Golearn adapters to/from DenseInstances.
 - Migration guide and deprecations for legacy APIs.

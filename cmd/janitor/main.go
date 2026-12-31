@@ -105,6 +105,25 @@ func main() {
         os.Exit(2)
     }
 
+    checkColumns := func(schema j.Schema) {
+        available := make(map[string]bool, len(schema.Columns))
+        for _, col := range schema.Columns {
+            available[col.Name] = true
+        }
+        for i, step := range stepNames {
+            if step.column == "" || available[step.column] {
+                continue
+            }
+            names := make([]string, len(schema.Columns))
+            for n, col := range schema.Columns {
+                names[n] = col.Name
+            }
+            fmt.Fprintf(os.Stderr, "step %d (%s): column %q not found in input (have: %s)\n",
+                i+1, step.key, step.column, strings.Join(names, ", "))
+            os.Exit(2)
+        }
+    }
+
     // Observability: pprof + expvar servers
     if *pprofAddr != "" {
         go func() {
@@ -135,7 +154,7 @@ func main() {
 
     var frame *j.Frame
 	useStream := *chunkSize > 0
-	if !useStream {
+	if !useStream && !*dryRun {
 		switch cfg.Input.Type {
 		case "", "csv":
             rdr, file, err := csvio.Open(cfg.Input.Path, csvio.ReaderOptions{HasHeader: cfg.Input.HasHeader, Delimiter: inputDelimiter, SampleRows: 100, Strict: cfg.Input.CSVStrict})
@@ -149,6 +168,7 @@ func main() {
                 fmt.Fprintln(os.Stderr, err)
                 os.Exit(1)
             }
+            checkColumns(schema)
             frame, err = rdr.ReadAll(schema)
             if err != nil {
                 fmt.Fprintln(os.Stderr, err)
@@ -170,6 +190,7 @@ func main() {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(1)
 			}
+            checkColumns(schema)
             frame, err = jr.ReadAll(schema)
             if err != nil {
                 fmt.Fprintln(os.Stderr, err)
@@ -196,6 +217,7 @@ func main() {
             if f != nil { defer func() { _ = f.Close() }() }
             schema, _, err := rdr.InferSchema()
             if err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
+            checkColumns(schema)
             fmt.Fprintf(os.Stderr, "dry-run schema (csv): %v\nsteps: %v\n", schema, stepNames)
         case "jsonl":
             jr, jf, err := jsonlio.Open(cfg.Input.Path, jsonlio.ReaderOptions{SampleRows: 50})
@@ -203,12 +225,14 @@ func main() {
             if jf != nil { defer func() { _ = jf.Close() }() }
             schema, err := jr.InferSchema()
             if err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
+            checkColumns(schema)
             fmt.Fprintf(os.Stderr, "dry-run schema (jsonl): %v\nsteps: %v\n", schema, stepNames)
         case "parquet":
             pr, err := parquetio.OpenReader(cfg.Input.Path, 50)
             if err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
         defer func() { _ = pr.Close() }()
             schema := pr.Schema()
+            checkColumns(schema)
             fmt.Fprintf(os.Stderr, "dry-run schema (parquet): %v\nsteps: %v\n", schema, stepNames)
         default:
             fmt.Fprintf(os.Stderr, "unsupported input type %q for dry-run\n", cfg.Input.Type)
@@ -302,6 +326,7 @@ func main() {
                 sr, f, err := csvio.NewStreamReader(in, csvio.ReaderOptions{HasHeader: cfg.Input.HasHeader, Delimiter: inputDelimiter, SampleRows: 100, Strict: cfg.Input.CSVStrict}, *chunkSize)
                 if err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
                 if f != nil { defer func() { _ = f.Close() }() }
+                checkColumns(sr.Schema())
                 switch cfg.Output.Type {
                 case "", "csv":
                     outPath := cfg.Output.Path
@@ -345,6 +370,7 @@ func main() {
 				os.Exit(1)
 			}
             defer func() { _ = f.Close() }()
+                checkColumns(sr.Schema())
                 switch cfg.Output.Type {
                 case "jsonl":
 				sw, err := jsonlio.NewStreamWriter(cfg.Output.Path)
@@ -701,9 +727,15 @@ func hasWildcards(path string) bool {
     return strings.ContainsAny(path, "*?[")
 }
 
-func buildPipeline(steps []json.RawMessage) (*j.Pipeline, []string, error) {
+type stepName struct {
+    key, column string
+}
+
+func (s stepName) String() string { return s.key + ":" + s.column }
+
+func buildPipeline(steps []json.RawMessage) (*j.Pipeline, []stepName, error) {
     p := j.NewPipeline()
-    var names []string
+    var names []stepName
     for i, raw := range steps {
         var probe map[string]json.RawMessage
         if err := json.Unmarshal(raw, &probe); err != nil {
@@ -715,7 +747,7 @@ func buildPipeline(steps []json.RawMessage) (*j.Pipeline, []string, error) {
                 return nil, nil, fmt.Errorf("unknown step %q at step %d", k, i+1)
             }
             p.Add(t)
-            names = append(names, k+":"+col)
+            names = append(names, stepName{k, col})
         }
     }
     return p, names, nil
